@@ -4,9 +4,16 @@ import { createApp } from '../app.js';
 import { createMockStore } from '../config/store.js';
 import { ScanError } from '../services/scanError.js';
 
-let server, base, calls;
+let server, base, calls, mockStore;
 const scanners = {
-  DOMAIN: async (t) => { calls.push(t); return { findings: [{ severity: 'HIGH', title: 'cert soon', details: 'd' }, { severity: 'MEDIUM', title: 'weak', details: 'd' }], telemetry: { t } }; },
+  DOMAIN: async (t) => {
+    calls.push(t);
+    const run = calls.filter((target) => target === t).length;
+    const findings = run === 1
+      ? [{ severity: 'HIGH', title: 'cert soon', details: 'd' }, { severity: 'MEDIUM', title: 'weak', details: 'd' }]
+      : [{ severity: 'HIGH', title: 'renewal needed', details: 'updated' }, { severity: 'MEDIUM', title: 'weak', details: 'updated' }];
+    return { findings, telemetry: { t, run } };
+  },
   REPOSITORY: async () => ({ findings: [], telemetry: {} }),
   EMAIL: async () => { throw new ScanError('no key', 503); },
 };
@@ -32,8 +39,9 @@ before(async () => {
   const previousFrontendOrigin = process.env.FRONTEND_ORIGIN;
   process.env.NODE_ENV = 'test';
   process.env.FRONTEND_ORIGIN = 'https://frontend.example.test';
+  mockStore = createMockStore();
   const app = createApp({
-    store: createMockStore(),
+    store: mockStore,
     scanners,
     authLimit: 1000,
     scanLimit: 1000,
@@ -119,6 +127,27 @@ describe('deployment routing', () => {
 });
 
 describe('assets + isolation', () => {
+  test('database duplicate errors return the existing conflict response', async () => {
+    const token = await register('duplicate@x.com');
+    const createAsset = mockStore.assets.create;
+    mockStore.assets.create = async () => {
+      const error = new Error('unique constraint');
+      error.code = 'P2002';
+      throw error;
+    };
+
+    try {
+      const response = await call('POST', '/api/assets', {
+        token,
+        body: { type: 'EMAIL', target: 'duplicate-target@x.com' },
+      });
+      assert.equal(response.status, 409);
+      assert.deepEqual(response.body, { error: 'You are already monitoring this asset' });
+    } finally {
+      mockStore.assets.create = createAsset;
+    }
+  });
+
   test('CRUD, normalisation, duplicates, per-user isolation', async () => {
     const alice = await register('alice@x.com');
     const bob = await register('bob@x.com');
@@ -160,6 +189,11 @@ describe('scan orchestrator', () => {
     assert.equal(r1.body.alerts.length, 2);
     assert.equal(r1.body.asset.status, 'HIGH');
     assert.ok(r1.body.asset.lastScanned);
+    assert.deepEqual(r1.body.scan.payload.findings, [
+      { severity: 'HIGH', title: 'cert soon', details: 'd' },
+      { severity: 'MEDIUM', title: 'weak', details: 'd' },
+    ]);
+    assert.equal(r1.body.scan.payload.findingCount, 2);
     assert.deepEqual(calls, ['carol.com']);
 
     // resolve one alert, rescan: open alerts replaced (2), resolved one kept as history
@@ -170,7 +204,16 @@ describe('scan orchestrator', () => {
     await call('POST', `/api/scans/${asset.id}`, { token: t });
     assert.equal((await call('GET', '/api/alerts?resolved=false', { token: t })).body.alerts.length, 2);
     assert.equal((await call('GET', '/api/alerts?resolved=true', { token: t })).body.alerts.length, 1);
-    assert.equal((await call('GET', `/api/scans/${asset.id}`, { token: t })).body.scans.length, 2);
+    const history = (await call('GET', `/api/scans/${asset.id}`, { token: t })).body.scans;
+    assert.equal(history.length, 2);
+    assert.deepEqual(history.find((scan) => scan.payload.telemetry.run === 1).payload.findings, [
+      { severity: 'HIGH', title: 'cert soon', details: 'd' },
+      { severity: 'MEDIUM', title: 'weak', details: 'd' },
+    ]);
+    assert.deepEqual(history.find((scan) => scan.payload.telemetry.run === 2).payload.findings, [
+      { severity: 'HIGH', title: 'renewal needed', details: 'updated' },
+      { severity: 'MEDIUM', title: 'weak', details: 'updated' },
+    ]);
 
     // another user can't see or touch these alerts
     const other = await register('dave@x.com');

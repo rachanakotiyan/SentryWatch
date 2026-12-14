@@ -29,7 +29,12 @@ export default function assetRoutes(store) {
       }
       const asset = await store.assets.create(req.user.id, { name: name?.trim() || target, type, target });
       res.status(201).json({ asset });
-    } catch (err) { next(err); }
+    } catch (err) {
+      if (err?.code === 'P2002') {
+        return res.status(409).json({ error: 'You are already monitoring this asset' });
+      }
+      next(err);
+    }
   });
 
   // DELETE /api/assets/:id - 404 (not 403) for other users' assets so ids can't be probed

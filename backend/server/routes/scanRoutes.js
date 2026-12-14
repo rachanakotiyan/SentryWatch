@@ -53,7 +53,7 @@ export default function scanRoutes(store, scanners = defaultScanners) {
         assetId: asset.id,
         passed: findings.length === 0,
         riskScore,
-        payload: { telemetry, findingCount: findings.length },
+        payload: { findings, telemetry, findingCount: findings.length },
       });
       const alerts = await store.alerts.replaceOpenForAsset(asset.id, findings);
       const updated = await store.assets.update(asset.id, { status, lastScanned: scan.scannedAt });

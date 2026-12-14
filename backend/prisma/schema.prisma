@@ -47,6 +47,8 @@ model Asset {
   scans       Scan[]
   alerts      Alert[]
   createdAt   DateTime  @default(now())
+
+  @@unique([userId, type, target])
 }
 
 model Scan {
