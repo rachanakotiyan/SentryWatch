@@ -42,7 +42,7 @@ Configure these environment variables in the backend hosting service:
 
 - `NODE_ENV=production`
 - `JWT_SECRET`: a private random value of at least 16 characters.
-- `USE_MOCK_DB=false` and `DATABASE_URL`: use a reachable PostgreSQL database for persistent storage. Apply the Prisma schema to a new database with `npm run db:push` from the repository root. For a temporary demo without a database, `USE_MOCK_DB=true` uses memory-only storage and is not persistent.
+- `USE_MOCK_DB=false`, `DATABASE_URL`, and `DIRECT_URL`: use a reachable PostgreSQL database for persistent storage. `DATABASE_URL` is the runtime connection (use the Supabase pooler URL appropriate for the backend); `DIRECT_URL` is the direct connection used by Prisma schema operations and migrations. They may be the same when not using a pooler. Apply the Prisma schema to a new database with `npm run db:push` from the repository root. For a temporary demo without a database, `USE_MOCK_DB=true` uses memory-only storage and is not persistent.
 - `FRONTEND_ORIGIN`: the frontend's exact origin, such as `https://sentrywatch.example.com` (no path or trailing slash). It is required for cross-origin browser requests. In development, HTTP localhost origins are allowed automatically.
 - `PORT`: optional; hosting providers commonly set this automatically.
 - `GITHUB_TOKEN`: optional; improves GitHub API rate limits.
