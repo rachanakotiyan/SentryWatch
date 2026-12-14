@@ -2,7 +2,7 @@ import axios from "axios";
 
 export const TOKEN_KEY = "sentrywatch_token";
 
-const api = axios.create({ baseURL: "/api" });
+const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || "/api" });
 
 api.interceptors.request.use((config) => {
   const isAuthRequest = config.url?.startsWith("/auth/");

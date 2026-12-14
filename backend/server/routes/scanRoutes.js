@@ -18,8 +18,16 @@ export default function scanRoutes(store, scanners = defaultScanners) {
   // POST /api/scans/password-check  { password }  -> k-anonymity lookup, only a 5-char hash prefix leaves the server
   router.post('/password-check', async (req, res, next) => {
     try {
-      const { password } = req.body || {};
-      if (typeof password !== 'string' || !password) return res.status(400).json({ error: 'password is required' });
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return res.status(400).json({ error: 'Request body must be an object' });
+      }
+      const { password } = req.body;
+      if (typeof password !== 'string' || password.length === 0) {
+        return res.status(400).json({ error: 'password must be a non-empty string' });
+      }
+      if (Buffer.byteLength(password, 'utf8') > 1024) {
+        return res.status(400).json({ error: 'password must be at most 1024 bytes' });
+      }
       const count = await pwnedPasswordCount(password);
       res.json({ pwned: count > 0, count });
     } catch (err) { next(err); }

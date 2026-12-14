@@ -11,20 +11,38 @@ const scanners = {
   EMAIL: async () => { throw new ScanError('no key', 503); },
 };
 
-const call = async (method, path, { token, body } = {}) => {
+const call = async (method, path, { token, body, origin } = {}) => {
   const res = await fetch(base + path, {
     method,
-    headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
+    headers: {
+      'content-type': 'application/json',
+      ...(origin && { origin }),
+      ...(token && { authorization: `Bearer ${token}` }),
+    },
     body: body && JSON.stringify(body),
   });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
 };
 const register = async (email) => (await call('POST', '/api/auth/register', { body: { email, password: 'correct-horse' } })).body.token;
 
 before(async () => {
   calls = [];
-  const app = createApp({ store: createMockStore(), scanners, authLimit: 1000, scanLimit: 1000 });
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousFrontendOrigin = process.env.FRONTEND_ORIGIN;
+  process.env.NODE_ENV = 'test';
+  process.env.FRONTEND_ORIGIN = 'https://frontend.example.test';
+  const app = createApp({
+    store: createMockStore(),
+    scanners,
+    authLimit: 1000,
+    scanLimit: 1000,
+    passwordCheckLimit: 4,
+  });
+  if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = previousNodeEnv;
+  if (previousFrontendOrigin === undefined) delete process.env.FRONTEND_ORIGIN;
+  else process.env.FRONTEND_ORIGIN = previousFrontendOrigin;
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -60,6 +78,43 @@ describe('auth', () => {
   test('malformed JSON -> 400', async () => {
     const res = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{bad' });
     assert.equal(res.status, 400);
+  });
+});
+
+describe('deployment routing', () => {
+  test('CORS allows the configured frontend and localhost in development only', async () => {
+    const configured = await call('GET', '/api/health', { origin: 'https://frontend.example.test' });
+    assert.equal(configured.headers.get('access-control-allow-origin'), 'https://frontend.example.test');
+
+    const local = await call('GET', '/api/health', { origin: 'http://localhost:5173' });
+    assert.equal(local.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+
+    const unlisted = await call('GET', '/api/health', { origin: 'https://unlisted.example.test' });
+    assert.equal(unlisted.headers.get('access-control-allow-origin'), null);
+  });
+
+  test('legacy unauthenticated scan endpoints are no longer mounted', async () => {
+    for (const path of ['/api/scan/email', '/api/scan/domain', '/api/scan/github']) {
+      assert.equal((await call('POST', path, { body: { value: 'sample' } })).status, 404);
+    }
+  });
+
+  test('password check validates input and has its own rate limit', async () => {
+    assert.equal((await call('POST', '/api/scans/password-check', { body: { password: 'value' } })).status, 401);
+    const token = await register('password-check@x.com');
+    const invalidInputs = [
+      { password: '' },
+      { password: 123 },
+      { password: 'x'.repeat(1025) },
+      [],
+    ];
+    for (const body of invalidInputs) {
+      assert.equal((await call('POST', '/api/scans/password-check', { token, body })).status, 400);
+    }
+    assert.equal(
+      (await call('POST', '/api/scans/password-check', { token, body: { password: '' } })).status,
+      429,
+    );
   });
 });
 

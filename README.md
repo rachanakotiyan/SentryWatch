@@ -1,85 +1,71 @@
-# SentryWatch — Digital Exposure Monitoring Platform
+# SentryWatch
 
-SentryWatch is a digital threat intelligence and risk monitoring platform. It passively monitors specific assets—email addresses, domains, and GitHub usernames/organizations—checking for credentials exposure, expiring SSL certificates, and hardcoded secrets.
+SentryWatch monitors email addresses, domains, and GitHub repositories for exposure risks. The React frontend talks to an authenticated Express API; monitored assets and scan results are stored by the backend.
 
-This repository contains a fully working prototype featuring local storage-based persistence, an Express proxy backend, and a highly polished slate-themed React frontend.
+## Scanners
 
----
+- **Email breaches:** Uses the free XposedOrNot API when `HIBP_API_KEY` is unset. If an HIBP key is configured, it uses Have I Been Pwned instead. `DEMO_MODE=true` explicitly enables labelled sample email results when no HIBP key is configured.
+- **Passwords:** Uses the free Have I Been Pwned Pwned Passwords range API with k-anonymity. Only the first five characters of a SHA-1 hash are sent; the password and remaining hash stay on the backend.
+- **Domains:** Connects directly to the target domain's TLS service and checks its served certificate, expiry, trust, and key strength. It does not use crt.sh.
+- **GitHub:** Scans a selected `owner/repo` using the GitHub API. `GITHUB_TOKEN` is optional, but helps avoid unauthenticated API rate limits.
 
-## Project Structure
+Scanner failures are returned as errors rather than invented findings. The old unauthenticated `/api/scan/*` demo endpoints have been removed; scans run through authenticated assets and `/api/scans/*`.
 
-```text
-server/
-  index.js                 Express app setup and startup
-  routes/
-    scanRoutes.js          Email, domain, and GitHub scan endpoints
-src/
-  App.jsx                  Frontend layout and navigation
-  pages/                   Dashboard, asset, alert, and scan-result views
-  services/                Frontend clients for the scan API
-  utils/storage.js         Browser localStorage persistence
-```
+## Local development
 
-The scan endpoints currently live together in `server/routes/scanRoutes.js`; the separate `src/services/` files call those endpoints from the browser.
+Prerequisites: Node.js 18+ and npm.
 
----
+1. Install dependencies from the repository root:
 
-## Key Features
-
-1. **Multi-Asset Monitoring**:
-   - **Emails**: Checks HaveIBeenPwned API for data breaches.
-   - **Domains**: Queries crt.sh (certificate transparency logs) for SSL certificate expiries.
-   - **GitHub Orgs/Users**: Searches GitHub public repositories for exposed credential patterns (e.g. AWS Keys, GitHub Access Tokens).
-2. **Aggregated Dashboard**: Track asset status, active alerts, and resolved session counts with color-coded risk levels.
-3. **Filterable Alerts Center**: Filter alerts by severity (Critical / High / Medium / Low) and status (Open / Resolved), with detailed threat descriptions and mitigations.
-4. **Interactive ScanResult Explorer**: Run immediate manual scan triggers and inspect findings with expandable explanations of why they matter.
-5. **Robust Mock Trigger Mode**: If no API keys are present, SentryWatch intelligently falls back to clearly-labeled demo threat data (prefixing titles with `[DEMO]`), ensuring the application remains 100% testable end-to-end.
-
----
-
-## Getting Started
-
-### Prerequisites
-- Node.js (v18 or higher recommended)
-- npm
-
-### Installation
-1. Install root dependencies (Express, Axios, Dotenv, Cors, Vite, React):
-   ```bash
+   ```sh
    npm install
    ```
 
-2. Set up environmental configuration:
-   Copy the `.env.example` file to `.env`:
-   ```bash
-   cp .env.example .env
+2. Copy `backend/.env.example` to `backend/.env`. The example uses an in-memory store (`USE_MOCK_DB=true`) so the app can run without a database. Mock data is lost when the backend restarts.
+
+3. Start the backend and frontend in separate terminals from the repository root:
+
+   ```sh
+   npm run server
+   npm run dev
    ```
 
-3. Open `.env` and configure your API keys (optional):
-   - **`PORT`**: Set to `5001` (default) to run the Express backend.
-   - **`HIBP_API_KEY`**: Provide a HaveIBeenPwned API key (purchase at [HaveIBeenPwned](https://haveibeenpwned.com/API/Key)). If empty, the app runs in demo mode.
-   - **`GITHUB_TOKEN`**: Provide a GitHub Personal Access Token (PAT) to increase GitHub API search rate limits (generate at [GitHub Settings](https://github.com/settings/tokens)). If empty, public unauthenticated search is used, falling back to mock results on rate limits.
+   The backend listens on port 5001 by default; Vite serves the frontend on port 5173 and proxies `/api` requests to the backend.
 
----
+## Deployment
 
-## Running the Application
+Deploy the backend and frontend separately, or configure the hosting platform to route frontend `/api` requests to the backend.
 
-You must run both the Express backend server and the Vite frontend dev server.
+### Backend
 
-### 1. Launch the Backend Proxy (Port 5001)
-```bash
-npm run server
+Configure these environment variables in the backend hosting service:
+
+- `NODE_ENV=production`
+- `JWT_SECRET`: a private random value of at least 16 characters.
+- `USE_MOCK_DB=false` and `DATABASE_URL`: use a reachable PostgreSQL database for persistent storage. Apply the Prisma schema to a new database with `npm run db:push` from the repository root. For a temporary demo without a database, `USE_MOCK_DB=true` uses memory-only storage and is not persistent.
+- `FRONTEND_ORIGIN`: the frontend's exact origin, such as `https://sentrywatch.example.com` (no path or trailing slash). It is required for cross-origin browser requests. In development, HTTP localhost origins are allowed automatically.
+- `PORT`: optional; hosting providers commonly set this automatically.
+- `GITHUB_TOKEN`: optional; improves GitHub API rate limits.
+- `HIBP_API_KEY`: optional; when absent, email breach checks use free XposedOrNot.
+- `DEMO_MODE`: optional; set to `true` only to enable labelled sample email data when no HIBP key is set.
+
+Do not commit real environment values. The health endpoint at `/api/health` reports whether the backend is using mock or Prisma storage and which email provider is selected.
+
+### Frontend
+
+Set `VITE_API_URL` at frontend build time to the backend API base URL, including `/api`, for example `https://sentrywatch-api.example.com/api`. If unset, the frontend uses `/api`; that requires the frontend host to proxy or rewrite `/api` requests to the backend. `VITE_API_URL` is public frontend configuration and must not contain secrets.
+
+## Validation
+
+From `backend/`, run the backend tests with:
+
+```sh
+node --test server/tests/*.test.js
 ```
 
-### 2. Launch the React Dev Server (Port 5173)
-```bash
-npm run dev
+From the repository root, validate the frontend with:
+
+```sh
+npm run lint
+npm run build
 ```
-
-Open your browser and navigate to [http://localhost:5173](http://localhost:5173).
-
----
-
-## Prototype Persistence Notice
-
-This application stores monitored assets and alert logs in the browser's `localStorage` and tracks resolved items in `sessionStorage`. All assets and data will persist across page refreshes, but clearing your browser's site data or changing browsers will clear SentryWatch's database.
