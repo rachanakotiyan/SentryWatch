@@ -50,7 +50,7 @@ export default function Landing() {
                 Know what your organisation exposes before attackers do.
               </h1>
               <p className="hero-subtitle">
-                Continuous perimeter monitoring for exposed employee credentials, expiring SSL certificates, and leaked API secrets in public repositories.
+                Continuous monitoring for exposed employee credentials, expiring TLS certificates, leaked repository secrets, and vulnerable npm/PyPI packages.
               </p>
               <div className="hero-cta-group">
                 {user ? (
@@ -66,6 +66,7 @@ export default function Landing() {
                 <span>&check; Real TLS Handshakes</span>
                 <span>&check; Git Tree Inspections</span>
                 <span>&check; k-Anonymity Breach Lookups</span>
+                <span>&check; npm &amp; PyPI Package Scans</span>
               </div>
             </div>
 
@@ -197,7 +198,7 @@ export default function Landing() {
               <span className="eyebrow">Monitoring Capabilities</span>
               <h2 className="section-heading-text">What SentryWatch Watches</h2>
               <p className="section-desc">
-                Three critical vector categories that account for the majority of initial access incidents.
+                Four critical exposure categories that help identify risks across your organization.
               </p>
             </div>
 
@@ -247,6 +248,22 @@ export default function Landing() {
                   <li>Git-tree scanning without clone overhead or code-search limit traps</li>
                   <li>Flags sensitive tracked files: <code>.env</code>, private keys, certificates</li>
                   <li>Detects active AWS access keys, GitHub tokens, Stripe live secrets, and API credentials</li>
+                </ul>
+              </article>
+
+              <article className="card feature-card">
+                <div className="feature-icon-wrapper">
+                  <span className="feature-icon">📦</span>
+                  <span className="badge badge-high">DEPENDENCY RISK</span>
+                </div>
+                <h3 className="feature-title">Software Packages</h3>
+                <p className="feature-why">
+                  <strong>Why it matters:</strong> Vulnerable or malicious third-party dependencies can expose applications to known flaws and software supply-chain threats.
+                </p>
+                <ul className="feature-bullets">
+                  <li>Checks npm and PyPI packages against OSV security advisories</li>
+                  <li>Reviews registry metadata, including package age and source repository</li>
+                  <li>Scans individual packages or dependencies in an npm <code>package.json</code></li>
                 </ul>
               </article>
             </div>
