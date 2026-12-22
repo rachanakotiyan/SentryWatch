@@ -6,7 +6,7 @@ import rateLimit from 'express-rate-limit';
 import authRoutes from './routes/authRoutes.js';
 import assetRoutes from './routes/assetRoutes.js';
 import alertRoutes from './routes/alertRoutes.js';
-import scanRoutes from './routes/scanRoutes.js';
+import scanRoutes, { packageScanRoutes } from './routes/scanRoutes.js';
 import { requireAuth } from './middleware/auth.js';
 import { ScanError } from './services/scanError.js';
 
@@ -73,6 +73,7 @@ export function createApp({ store, scanners, authLimit = 20, scanLimit = 20, pas
   app.use('/api/scans', auth);
   app.use('/api/scans/password-check', limiter(passwordCheckLimit, 60 * 1000));
   app.use('/api/scans', limiter(scanLimit, 60 * 1000), scanRoutes(store, scanners));
+  app.use('/api/scan/package', auth, limiter(scanLimit, 60 * 1000), packageScanRoutes(store, scanners));
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
   // eslint-disable-next-line no-unused-vars

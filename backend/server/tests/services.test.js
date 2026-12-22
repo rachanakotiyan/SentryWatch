@@ -123,6 +123,11 @@ describe('githubService', () => {
 });
 
 describe('packageService', () => {
+  test('rejects invalid package names before making network requests', async () => {
+    await assert.rejects(scanPackage({ ecosystem: 'npm', name: 'bad name', version: '1.0.0' }), { status: 400 });
+    await assert.rejects(scanPackage({ dependencies: { 'bad name': '1.0.0' } }), { status: 400 });
+  });
+
   test('single package scan flags malware as critical and maps advisory severity', async () => {
     let query;
     stubFetch([

@@ -11,10 +11,16 @@ const VERSION_SPIKE_THRESHOLD = 5;
 
 function normalizeEcosystem(ecosystem) {
   if (typeof ecosystem !== 'string') return null;
-  const normalized = ecosystem.toLowerCase();
+  const normalized = ecosystem.trim().toLowerCase();
   if (normalized === 'npm') return 'npm';
   if (normalized === 'pypi') return 'PyPI';
   return null;
+}
+
+function isValidPackageName(name, ecosystem) {
+  if (typeof name !== 'string' || name.length > 214) return false;
+  if (ecosystem === 'npm') return /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(name);
+  return /^[a-z0-9][a-z0-9._-]*$/i.test(name);
 }
 
 function parseManifest(manifest, ecosystem = 'npm') {
@@ -41,6 +47,9 @@ function parseManifest(manifest, ecosystem = 'npm') {
       throw new ScanError(`${section} must be an object`, 400);
     }
     for (const [name, version] of Object.entries(dependencies)) {
+      if (!isValidPackageName(name, ecosystem)) {
+        throw new ScanError(`Dependency "${name}" has an invalid package name`, 400);
+      }
       if (typeof version !== 'string' || !version.trim()) {
         throw new ScanError(`Dependency "${name}" must have a non-empty version`, 400);
       }
@@ -61,8 +70,8 @@ function normalizeInput(input) {
     if (Object.hasOwn(input, 'ecosystem') && Object.hasOwn(input, 'name')) {
       const ecosystem = normalizeEcosystem(input.ecosystem);
       if (!ecosystem) throw new ScanError('ecosystem must be npm or PyPI', 400);
-      if (typeof input.name !== 'string' || !input.name.trim() || typeof input.version !== 'string' || !input.version.trim()) {
-        throw new ScanError('name and version must be non-empty strings', 400);
+      if (!isValidPackageName(input.name, ecosystem) || typeof input.version !== 'string' || !input.version.trim()) {
+        throw new ScanError('name must be a valid package name and version must be a non-empty string', 400);
       }
       packages = [{ ecosystem, name: input.name.trim(), version: input.version.trim() }];
       target = `${ecosystem}:${input.name.trim()}@${input.version.trim()}`;
@@ -71,7 +80,7 @@ function normalizeInput(input) {
       if (!ecosystem) throw new ScanError('ecosystem must be npm or PyPI', 400);
       const manifest = input.manifest === undefined ? input : input.manifest;
       packages = parseManifest(manifest, ecosystem);
-      target = input.manifest === undefined ? 'package.json' : `${ecosystem} manifest`;
+      target = ecosystem === 'npm' ? 'package.json' : `${ecosystem} manifest`;
     }
   } else {
     throw new ScanError('Package scan input must be a package object or manifest', 400);
