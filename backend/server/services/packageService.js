@@ -70,11 +70,13 @@ function normalizeInput(input) {
     if (Object.hasOwn(input, 'ecosystem') && Object.hasOwn(input, 'name')) {
       const ecosystem = normalizeEcosystem(input.ecosystem);
       if (!ecosystem) throw new ScanError('ecosystem must be npm or PyPI', 400);
-      if (!isValidPackageName(input.name, ecosystem) || typeof input.version !== 'string' || !input.version.trim()) {
-        throw new ScanError('name must be a valid package name and version must be a non-empty string', 400);
+      if (!isValidPackageName(input.name, ecosystem) ||
+          (input.version !== undefined && input.version !== null && typeof input.version !== 'string')) {
+        throw new ScanError('name must be a valid package name and version must be a string when provided', 400);
       }
-      packages = [{ ecosystem, name: input.name.trim(), version: input.version.trim() }];
-      target = `${ecosystem}:${input.name.trim()}@${input.version.trim()}`;
+      const version = typeof input.version === 'string' ? input.version.trim() || null : null;
+      packages = [{ ecosystem, name: input.name.trim(), version }];
+      target = `${ecosystem}:${input.name.trim()}@${version || 'latest'}`;
     } else {
       const ecosystem = Object.hasOwn(input, 'ecosystem') ? normalizeEcosystem(input.ecosystem) : 'npm';
       if (!ecosystem) throw new ScanError('ecosystem must be npm or PyPI', 400);
@@ -151,11 +153,12 @@ function severityFor(vulnerability) {
 function advisoryFindings(pkg, response) {
   return (response?.vulns || []).map((vulnerability) => {
     const advisory = vulnerability.id || vulnerability.aliases?.[0] || 'OSV advisory';
+    const version = pkg.version || 'latest';
     const malicious = [vulnerability.id, ...(vulnerability.aliases || [])]
       .some((id) => typeof id === 'string' && /^MAL-/i.test(id));
     const details = malicious
-      ? `${pkg.name}@${pkg.version} is listed in ${advisory} as confirmed malware. Remove it and investigate systems where it was installed.`
-      : `${pkg.name}@${pkg.version} is affected by ${advisory}${vulnerability.summary ? `: ${vulnerability.summary}` : ''}. Upgrade to a fixed version if one is available.`;
+      ? `${pkg.name}@${version} is listed in ${advisory} as confirmed malware. Remove it and investigate systems where it was installed.`
+      : `${pkg.name}@${version} is affected by ${advisory}${vulnerability.summary ? `: ${vulnerability.summary}` : ''}. Upgrade to a fixed version if one is available.`;
     return {
       severity: severityFor(vulnerability),
       title: malicious ? `Known malware: ${pkg.name}` : `Vulnerable dependency: ${pkg.name} (${advisory})`,
@@ -242,19 +245,64 @@ function registryUrl(pkg) {
   return `https://pypi.org/pypi/${encodeURIComponent(pkg.name)}/json`;
 }
 
+function latestVersion(metadata, ecosystem) {
+  const version = ecosystem === 'npm' ? metadata['dist-tags']?.latest : metadata.info?.version;
+  return typeof version === 'string' && version.trim() ? version.trim() : null;
+}
+
+function registryDetails(pkg, metadata, now) {
+  const dates = releaseDates(metadata, pkg.ecosystem);
+  const publishedAt = dates.length ? Math.max(...dates) : null;
+  return {
+    ecosystem: pkg.ecosystem,
+    name: pkg.name,
+    version: pkg.version,
+    available: true,
+    publishedAt: publishedAt === null ? null : new Date(publishedAt).toISOString(),
+    ageDays: publishedAt === null ? null : Math.max(0, Math.floor((now - publishedAt) / DAY_MS)),
+    repositoryUrl: repositoryUrl(metadata, pkg.ecosystem, pkg.version) || null,
+    registryUrl: registryUrl(pkg),
+  };
+}
+
 /**
  * Scan one npm/PyPI package or dependencies in a package.json manifest.
  * Registry failures are isolated per package; OSV failures fail the scan.
  */
 export async function scanPackage(input, { timeoutMs = 20000 } = {}) {
-  const { packages, target } = normalizeInput(input);
+  const normalized = normalizeInput(input);
+  const { packages } = normalized;
+  let { target } = normalized;
   const signal = AbortSignal.timeout(timeoutMs);
+  const registryCache = new Map();
+  const registryFailures = new Map();
+  const latestLookups = await Promise.allSettled(packages.map((pkg) => (
+    pkg.version
+      ? Promise.resolve(null)
+      : fetchJson(registryUrl(pkg), { signal }, `${pkg.ecosystem} registry`)
+  )));
+  latestLookups.forEach((result, index) => {
+    if (packages[index].version) return;
+    if (result.status === 'fulfilled') {
+      const metadata = result.value;
+      registryCache.set(index, metadata);
+      packages[index].version = latestVersion(metadata, packages[index].ecosystem);
+    } else {
+      registryFailures.set(index, result.reason);
+    }
+  });
+  if (packages.length === 1 && input && typeof input === 'object' &&
+      Object.hasOwn(input, 'ecosystem') && Object.hasOwn(input, 'name')) {
+    const pkg = packages[0];
+    target = `${pkg.ecosystem}:${pkg.name}@${pkg.version || 'latest'}`;
+  }
+
   const osv = await fetchJson(OSV_API, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({
       queries: packages.map(({ ecosystem, name, version }) => ({
-        package: { ecosystem, name }, version,
+        package: { ecosystem, name }, ...(version && { version }),
       })),
     }),
     signal,
@@ -265,24 +313,40 @@ export async function scanPackage(input, { timeoutMs = 20000 } = {}) {
     findings.push(...advisoryFindings(packages[index], result));
   });
 
-  const registryResults = await Promise.allSettled(packages.map(async (pkg) => {
+  const registryResults = await Promise.allSettled(packages.map(async (pkg, index) => {
+    if (registryCache.has(index)) return { pkg, metadata: registryCache.get(index) };
+    if (registryFailures.has(index)) throw registryFailures.get(index);
     const metadata = await fetchJson(registryUrl(pkg), { signal }, `${pkg.ecosystem} registry`);
     return { pkg, metadata };
   }));
-  const registryFailures = [];
+  const failedPackages = [];
+  const registryPackages = [];
+  const now = Date.now();
   registryResults.forEach((result, index) => {
     if (result.status === 'fulfilled') {
-      findings.push(...registryFindings(result.value.pkg, result.value.metadata, Date.now()));
+      const { pkg, metadata } = result.value;
+      findings.push(...registryFindings(pkg, metadata, now));
+      registryPackages.push(registryDetails(pkg, metadata, now));
     } else {
-      registryFailures.push(packages[index].name);
+      failedPackages.push(packages[index].name);
+      registryPackages.push({
+        ecosystem: packages[index].ecosystem,
+        name: packages[index].name,
+        version: packages[index].version,
+        available: false,
+        publishedAt: null,
+        ageDays: null,
+        repositoryUrl: null,
+        registryUrl: registryUrl(packages[index]),
+      });
     }
   });
 
   const severity = assetStatus(findings);
   const riskScore = calculateRiskScore(findings);
   const scannedAt = new Date().toISOString();
-  const summary = registryFailures.length
-    ? `Scanned ${packages.length} package${packages.length === 1 ? '' : 's'}; registry metadata was unavailable for ${registryFailures.join(', ')}. Found ${findings.length} finding${findings.length === 1 ? '' : 's'}.`
+  const summary = failedPackages.length
+    ? `Scanned ${packages.length} package${packages.length === 1 ? '' : 's'}; registry metadata was unavailable for ${failedPackages.join(', ')}. Found ${findings.length} finding${findings.length === 1 ? '' : 's'}.`
     : `Scanned ${packages.length} package${packages.length === 1 ? '' : 's'}; found ${findings.length} finding${findings.length === 1 ? '' : 's'}.`;
-  return { target, riskScore, severity, findings, summary, scannedAt };
+  return { target, riskScore, severity, findings, summary, scannedAt, telemetry: { packages: registryPackages } };
 }

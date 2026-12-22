@@ -4,6 +4,11 @@ export const TOKEN_KEY = "sentrywatch_token";
 
 const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || "/api" });
 
+export async function scanPackage(payload) {
+  const { data } = await api.post("/scan/package", payload);
+  return data;
+}
+
 api.interceptors.request.use((config) => {
   const isAuthRequest = config.url?.startsWith("/auth/");
   const token = isAuthRequest ? null : localStorage.getItem(TOKEN_KEY);

@@ -5,6 +5,7 @@ const typeLabels = {
   DOMAIN: "Domain",
   REPOSITORY: "Repository",
   EMAIL: "Email",
+  PACKAGE: "Package / Manifest",
 };
 
 export default function AssetCard({ asset, riskScore, scanning, onScan, onView, onDelete }) {

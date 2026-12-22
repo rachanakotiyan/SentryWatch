@@ -2477,3 +2477,109 @@ p {
   .scan-asset-header { flex-direction: column; align-items: flex-start; }
   .scan-header-actions { width: 100%; }
 }
+
+.package-mode-tabs {
+  margin-bottom: 20px;
+}
+.package-manifest-input {
+  min-height: 240px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  line-height: 1.5;
+}
+.package-breakdown-card,
+.package-registry-card {
+  padding: 20px;
+  margin-bottom: 16px;
+}
+.package-scan-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.package-summary-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.package-risk-score {
+  color: var(--color-primary);
+  font-size: 24px;
+}
+.package-risk-score small {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.package-osv-status {
+  color: var(--severity-clean);
+  font-size: 14px;
+}
+.package-osv-status.vulnerable { color: var(--severity-high); }
+.package-osv-status.malware { color: var(--severity-critical); }
+.package-advisory-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.package-advisory-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.package-advisory-chip.vulnerability {
+  border-color: var(--severity-high);
+  color: var(--severity-high);
+}
+.package-advisory-chip.malware {
+  border-color: var(--severity-critical);
+  color: var(--severity-critical);
+  font-weight: 700;
+}
+.package-registry-card h3,
+.package-findings h3 {
+  margin-bottom: 14px;
+  font-size: 15px;
+}
+.package-registry-list {
+  display: grid;
+  gap: 10px;
+}
+.package-registry-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(140px, 0.8fr) minmax(150px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.package-registry-item strong {
+  overflow-wrap: anywhere;
+}
+.package-registry-item a {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.package-registry-item span,
+.package-repository-missing {
+  color: var(--text-muted);
+}
+.package-findings {
+  margin-top: 20px;
+}
+
+@media (max-width: 768px) {
+  .package-scan-summary {
+    grid-template-columns: 1fr;
+  }
+  .package-registry-item {
+    grid-template-columns: 1fr;
+  }
+}

@@ -22,6 +22,33 @@ function getLatestScan(scans) {
   return [...scans].sort((a, b) => new Date(b.scannedAt || b.createdAt) - new Date(a.scannedAt || a.createdAt))[0];
 }
 
+function advisoryIds(findings) {
+  return [...new Set(findings.flatMap((finding) => {
+    const text = `${finding.title} ${finding.details}`;
+    return [...text.matchAll(/\b(MAL-[A-Z0-9-]+|CVE-\d{4}-\d+|GHSA-[A-Z0-9-]+|PYSEC-\d{4}-\d+)\b/gi)]
+      .map((match) => match[0].toUpperCase());
+  }))];
+}
+
+function safeRepositoryUrl(value) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value.replace(/^git\+/i, ""));
+    return ["https:", "http:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function packageAgeLabel(packageInfo) {
+  if (!packageInfo.available) return "Registry metadata unavailable";
+  if (Number.isFinite(packageInfo.ageDays)) {
+    return packageInfo.ageDays === 0 ? "Published today" : `Published ${packageInfo.ageDays} days ago`;
+  }
+  if (packageInfo.publishedAt) return `Published ${new Date(packageInfo.publishedAt).toLocaleDateString()}`;
+  return "Publication date unavailable";
+}
+
 export default function ScanResult({ assets, alerts, refreshData }) {
   const { assetId } = useParams();
   const location = useLocation();
@@ -95,15 +122,36 @@ export default function ScanResult({ assets, alerts, refreshData }) {
   );
   const scans = historyState.assetId === assetId ? historyState.scans : [];
   const latestScan = getLatestScan(scans);
+  const navigationPackageScan = location.state?.packageScan?.asset?.id === assetId
+    ? location.state.packageScan
+    : null;
+  const currentScan = scanResponse?.asset?.id === assetId ? scanResponse : navigationPackageScan;
+  const scanPayload = currentScan?.scan?.payload || latestScan?.payload;
 
-  const riskScore = scanResponse?.asset?.id === assetId
-    ? scanResponse.riskScore
-    : latestScan?.riskScore;
+  const riskScore = currentScan?.riskScore ?? latestScan?.riskScore;
 
-  const telemetry = scanResponse?.scan?.payload?.telemetry || latestScan?.payload?.telemetry;
-  const isDemoScan = scanResponse?.demo === true || Boolean(telemetry?.demo);
+  const telemetry = scanPayload?.telemetry;
+  const isDemoScan = currentScan?.demo === true || Boolean(telemetry?.demo);
+  const packageFindings = asset?.type === "PACKAGE" && Array.isArray(scanPayload?.findings)
+    ? scanPayload.findings
+    : [];
+  const packageOsvFindings = packageFindings.filter((finding) =>
+    finding.title.startsWith("Known malware:") || finding.title.startsWith("Vulnerable dependency:")
+  );
+  const packageAdvisoryIds = advisoryIds(packageOsvFindings);
+  const malwareAdvisoryIds = packageAdvisoryIds.filter((id) => id.startsWith("MAL-"));
+  const vulnerableAdvisoryIds = packageAdvisoryIds.filter((id) => !id.startsWith("MAL-"));
+  const registryPackages = Array.isArray(telemetry?.packages) ? telemetry.packages : [];
+  const hasPackageMalware = malwareAdvisoryIds.length > 0;
 
-  const assetTypeLabel = asset?.type === "EMAIL" ? "Email Address" : asset?.type === "DOMAIN" ? "Domain Target" : "GitHub Repository";
+  const assetTypeLabel = asset?.type === "PACKAGE"
+    ? "Package / Manifest"
+    : asset?.type === "EMAIL"
+      ? "Email Address"
+      : asset?.type === "DOMAIN" ? "Domain Target" : "GitHub Repository";
+  const displayTarget = asset?.type === "PACKAGE"
+    ? scanPayload?.target || asset.name || asset.target
+    : asset?.target;
 
   const handleToggleResolve = async (alert) => {
     setBusyAlertId(alert.id);
@@ -147,7 +195,7 @@ export default function ScanResult({ assets, alerts, refreshData }) {
           <span className="eyebrow">{assetTypeLabel}</span>
           <h1>{asset.name || asset.target}</h1>
           <p className="scan-target-url">
-            Target: <code>{asset.target}</code> &middot; Registered {new Date(asset.createdAt).toLocaleDateString()}
+            Target: <code>{displayTarget}</code> &middot; Registered {new Date(asset.createdAt).toLocaleDateString()}
           </p>
         </div>
         <div className="scan-header-actions">
@@ -211,6 +259,87 @@ export default function ScanResult({ assets, alerts, refreshData }) {
           </div>
         </div>
       </section>
+
+      {asset.type === "PACKAGE" && (
+        <section className="scan-section package-scan-section" aria-label="Package scan breakdown">
+          <div className="section-heading">
+            <h2>Package scan breakdown</h2>
+            <span className="finding-counts">{packageFindings.length} finding{packageFindings.length === 1 ? "" : "s"}</span>
+          </div>
+
+          <div className="card package-breakdown-card">
+            <div className="package-scan-summary">
+              <div className="package-summary-item">
+                <span className="summary-label">Risk Score</span>
+                <strong className="package-risk-score">{riskScore ?? 0}<small> / 100</small></strong>
+              </div>
+              <div className="package-summary-item">
+                <span className="summary-label">OSV Status</span>
+                <strong className={`package-osv-status${hasPackageMalware ? " malware" : packageOsvFindings.length ? " vulnerable" : ""}`}>
+                  {hasPackageMalware
+                    ? "Confirmed malware"
+                    : packageOsvFindings.length ? "Advisories found" : "No known advisories"}
+                </strong>
+                {packageAdvisoryIds.length > 0 && (
+                  <div className="package-advisory-list">
+                    {malwareAdvisoryIds.map((id) => (
+                      <span className="package-advisory-chip malware" key={id}>{id}</span>
+                    ))}
+                    {vulnerableAdvisoryIds.map((id) => (
+                      <span className="package-advisory-chip vulnerability" key={id}>{id}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="package-summary-item">
+                <span className="summary-label">Scan summary</span>
+                <span>{scanPayload?.summary || "Package scan completed."}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="card package-registry-card">
+            <h3>Registry age / repository</h3>
+            {registryPackages.length ? (
+              <div className="package-registry-list">
+                {registryPackages.map((packageInfo) => {
+                  const repositoryUrl = safeRepositoryUrl(packageInfo.repositoryUrl);
+                  return (
+                    <article className="package-registry-item" key={`${packageInfo.ecosystem}:${packageInfo.name}`}>
+                      <strong>{packageInfo.name}{packageInfo.version ? `@${packageInfo.version}` : ""}</strong>
+                      <span>{packageAgeLabel(packageInfo)}</span>
+                      {repositoryUrl ? (
+                        <a href={repositoryUrl} target="_blank" rel="noreferrer">
+                          Source repository
+                        </a>
+                      ) : (
+                        <span className="package-repository-missing">Source repository unavailable</span>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="form-hint">Registry metadata was not saved for this scan. Run another scan to refresh it.</p>
+            )}
+          </div>
+
+          <div className="package-findings">
+            <h3>Individual package findings</h3>
+            {packageFindings.length ? packageFindings.map((finding, index) => (
+              <article className="card finding-card" key={`${finding.title}-${index}`}>
+                <div className="finding-heading">
+                  <AlertBadge severity={finding.severity} />
+                  <div className="finding-title"><strong>{finding.title}</strong></div>
+                </div>
+                <div className="finding-details"><p>{finding.details}</p></div>
+              </article>
+            )) : (
+              <div className="card empty-alerts">No package findings were reported.</div>
+            )}
+          </div>
+        </section>
+      )}
 
       {scanning && (
         <div className="notice notice-info" role="status">

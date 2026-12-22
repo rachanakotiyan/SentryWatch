@@ -197,7 +197,10 @@ export default function Alerts({ assets, alerts, refreshData, incrementResolved 
                     <p>{alert.details || "No additional details provided."}</p>
                     {asset && (
                       <div className="alert-asset-ref">
-                        <span>Target: <code>{asset.target}</code> ({asset.type})</span>
+                        <span>
+                          Target: <code>{asset.type === "PACKAGE" ? asset.name || asset.target : asset.target}</code>
+                          {" "}({asset.type === "PACKAGE" ? "Package / Manifest" : asset.type})
+                        </span>
                       </div>
                     )}
                   </div>

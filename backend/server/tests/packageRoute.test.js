@@ -85,7 +85,9 @@ describe('POST /api/scan/package', () => {
       }
       if (parsed.hostname === 'registry.npmjs.org') {
         return new Response(JSON.stringify({
+          'dist-tags': { latest: '1.0.0' },
           repository: { url: 'https://github.com/example/package' },
+          versions: { '1.0.0': { repository: { url: 'https://github.com/example/package' } } },
           time: { created: '2020-01-01T00:00:00Z', modified: '2020-01-02T00:00:00Z', '1.0.0': '2020-01-02T00:00:00Z' },
         }), { headers: { 'content-type': 'application/json' } });
       }
@@ -93,12 +95,13 @@ describe('POST /api/scan/package', () => {
     };
 
     const single = await call('POST', '/api/scan/package', {
-      token, body: { ecosystem: 'npm', name: 'sample', version: '1.0.0' },
+      token, body: { ecosystem: 'npm', name: 'sample' },
     });
     assert.equal(single.status, 201);
     assert.equal(single.body.target, 'npm:sample@1.0.0');
     assert.equal(single.body.status, 'CRITICAL');
     assert.equal(single.body.riskScore, 62);
+    assert.deepEqual(queries[0], [{ package: { ecosystem: 'npm', name: 'sample' }, version: '1.0.0' }]);
     assert.deepEqual(single.body.alerts.map((alert) => alert.severity), ['HIGH', 'CRITICAL']);
     assert.equal(single.body.asset.type, 'PACKAGE');
     assert.equal(single.body.scan.payload.findingCount, 3);

@@ -154,6 +154,35 @@ describe('packageService', () => {
     assert.match(result.summary, /3 findings/);
   });
 
+  test('omitted single-package version resolves the registry latest version before OSV lookup', async () => {
+    let query;
+    stubFetch([
+      ['registry.npmjs.org/latest-package', json({
+        'dist-tags': { latest: '2.4.1' },
+        repository: { url: 'https://github.com/example/latest-package' },
+        versions: { '2.4.1': {} },
+        time: { created: '2020-01-01T00:00:00Z', '2.4.1': '2020-01-02T00:00:00Z' },
+      })],
+      ['api.osv.dev', (_url, options) => {
+        query = JSON.parse(options.body);
+        return json({ results: [{ vulns: [] }] });
+      }],
+    ]);
+    const result = await scanPackage({ ecosystem: 'npm', name: 'latest-package' });
+    assert.deepEqual(query.queries, [{ package: { ecosystem: 'npm', name: 'latest-package' }, version: '2.4.1' }]);
+    assert.equal(result.target, 'npm:latest-package@2.4.1');
+    assert.deepEqual(result.telemetry.packages[0], {
+      ecosystem: 'npm',
+      name: 'latest-package',
+      version: '2.4.1',
+      available: true,
+      publishedAt: '2020-01-02T00:00:00.000Z',
+      ageDays: Math.floor((Date.now() - Date.parse('2020-01-02T00:00:00Z')) / 86_400_000),
+      repositoryUrl: 'https://github.com/example/latest-package',
+      registryUrl: 'https://registry.npmjs.org/latest-package',
+    });
+  });
+
   test('manifest string batches dependencies and devDependencies; registry failures do not fail the scan', async () => {
     let query;
     stubFetch([

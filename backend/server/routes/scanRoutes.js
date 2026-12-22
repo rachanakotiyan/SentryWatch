@@ -59,8 +59,8 @@ export function packageScanRoutes(store, scanners = defaultScanners) {
         if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 214 || /\s/.test(body.name)) {
           return res.status(400).json({ error: 'name must be a non-empty package name up to 214 characters' });
         }
-        if (typeof body.version !== 'string' || !body.version.trim()) {
-          return res.status(400).json({ error: 'version must be a non-empty string' });
+        if (body.version !== undefined && body.version !== null && typeof body.version !== 'string') {
+          return res.status(400).json({ error: 'version must be a string when provided' });
         }
         input = body;
       }
@@ -90,6 +90,7 @@ export function packageScanRoutes(store, scanners = defaultScanners) {
           findings: result.findings,
           summary: result.summary,
           findingCount: result.findings.length,
+          telemetry: result.telemetry,
           packageInput: input,
         },
       });
