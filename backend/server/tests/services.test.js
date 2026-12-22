@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanDomain, isPrivateAddress } from '../services/sslService.js';
 import { scanText, scanRepository } from '../services/githubService.js';
+import { scanPackage } from '../services/packageService.js';
 import { scanEmail, pwnedPasswordCount } from '../services/hibpService.js';
 import { calculateRiskScore, assetStatus } from '../services/riskScore.js';
 import { normalizeTarget } from '../utils/validators.js';
@@ -21,9 +22,9 @@ function tlsServer(name) {
   });
 }
 const stubFetch = (routes) => {
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, options) => {
     for (const [pattern, resp] of routes) {
-      if (url.includes(pattern)) return typeof resp === 'function' ? resp(url) : resp;
+      if (url.includes(pattern)) return typeof resp === 'function' ? resp(url, options) : resp;
     }
     throw new Error(`unexpected fetch ${url}`);
   };
@@ -118,6 +119,97 @@ describe('githubService', () => {
     await assert.rejects(scanRepository('a/b'), { status: 404 });
     stubFetch([['api.github.com', new Response('', { status: 403, headers: { 'x-ratelimit-reset': '1900000000' } })]]);
     await assert.rejects(scanRepository('a/b'), { status: 429 });
+  });
+});
+
+describe('packageService', () => {
+  test('single package scan flags malware as critical and maps advisory severity', async () => {
+    let query;
+    stubFetch([
+      ['api.osv.dev', (_url, options) => {
+        query = JSON.parse(options.body);
+        return json({ results: [{ vulns: [
+          { id: 'GHSA-abcd-1234-efgh', database_specific: { severity: 'HIGH' } },
+          { id: 'CVE-2024-12345', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H' }] },
+          { id: 'MAL-2024-1' },
+        ] }] });
+      }],
+      ['registry.npmjs.org/example', json({
+        repository: { url: 'https://github.com/example/example' },
+        time: { created: '2020-01-01T00:00:00Z', modified: '2020-01-02T00:00:00Z', '1.2.3': '2020-01-02T00:00:00Z' },
+      })],
+    ]);
+    const result = await scanPackage({ ecosystem: 'npm', name: 'example', version: '1.2.3' });
+    assert.deepEqual(query, { queries: [{ package: { ecosystem: 'npm', name: 'example' }, version: '1.2.3' }] });
+    assert.equal(result.target, 'npm:example@1.2.3');
+    assert.deepEqual(result.findings.map((finding) => finding.severity), ['HIGH', 'HIGH', 'CRITICAL']);
+    assert.equal(result.severity, 'CRITICAL');
+    assert.equal(result.riskScore, 80);
+    assert.ok(Number.isFinite(Date.parse(result.scannedAt)));
+    assert.match(result.summary, /3 findings/);
+  });
+
+  test('manifest string batches dependencies and devDependencies; registry failures do not fail the scan', async () => {
+    let query;
+    stubFetch([
+      ['api.osv.dev', (_url, options) => {
+        query = JSON.parse(options.body);
+        return json({ results: [{ vulns: [] }, { vulns: [] }] });
+      }],
+      ['registry.npmjs.org/first', new Response('', { status: 503 })],
+      ['registry.npmjs.org/second', json({
+        repository: 'https://github.com/example/second',
+        time: { created: '2020-01-01T00:00:00Z', modified: '2020-01-02T00:00:00Z', '2.0.0': '2020-01-02T00:00:00Z' },
+      })],
+    ]);
+    const result = await scanPackage(JSON.stringify({
+      dependencies: { first: '^1.0.0' },
+      devDependencies: { second: '~2.0.0' },
+    }));
+    assert.deepEqual(query.queries.map((item) => item.package.name), ['first', 'second']);
+    assert.equal(result.target, 'package.json (2 packages)');
+    assert.equal(result.severity, 'SECURE');
+    assert.match(result.summary, /registry metadata was unavailable for first/);
+  });
+
+  test('manifest object identifies recent releases, missing source, and a release spike', async () => {
+    const now = Date.now();
+    const time = { created: new Date(now - 10 * 86400000).toISOString() };
+    for (let i = 0; i < 5; i += 1) {
+      time[`1.0.${i}`] = new Date(now - i * 60 * 60 * 1000).toISOString();
+    }
+    stubFetch([
+      ['api.osv.dev', json({ results: [{ vulns: [] }] })],
+      ['registry.npmjs.org/spiky', json({ time })],
+    ]);
+    const result = await scanPackage({ name: 'sample-app', version: '1.0.0', dependencies: { spiky: '1.0.4' } });
+    assert.equal(result.target, 'package.json (1 package)');
+    assert.deepEqual(result.findings.map((finding) => finding.title), [
+      'Recently published package: spiky',
+      'Source repository missing: spiky',
+      'Suspicious release spike: spiky',
+    ]);
+    assert.equal(result.severity, 'HIGH');
+    assert.equal(result.riskScore, 36);
+  });
+
+  test('PyPI single-package scan uses PyPI registry metadata', async () => {
+    const requested = [];
+    stubFetch([
+      ['api.osv.dev', json({ results: [{ vulns: [] }] })],
+      ['pypi.org/pypi/sample/json', (url) => {
+        requested.push(url);
+        return json({
+          info: { project_urls: { Source: 'https://github.com/example/sample' } },
+          releases: { '1.0': [{ upload_time_iso: '2020-01-01T00:00:00Z' }] },
+        });
+      }],
+    ]);
+    const result = await scanPackage({ ecosystem: 'PyPI', name: 'sample', version: '1.0' });
+    assert.deepEqual(requested, ['https://pypi.org/pypi/sample/json']);
+    assert.equal(result.target, 'PyPI:sample@1.0');
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.severity, 'SECURE');
   });
 });
 
