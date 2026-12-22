@@ -26,18 +26,6 @@ function getFrontendOrigin() {
   return origin;
 }
 
-function isDevelopmentOrigin(origin, isProduction) {
-  if (isProduction) return false;
-  try {
-    const parsed = new URL(origin);
-    return parsed.origin === origin &&
-      parsed.protocol === 'http:' &&
-      ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Builds the Express app. `store` and `scanners` are injectable so tests can run without a DB or network.
  */
@@ -45,12 +33,11 @@ export function createApp({ store, scanners, authLimit = 20, scanLimit = 20, pas
   const app = express();
   app.set('trust proxy', 1);
   app.use(helmet());
-  const frontendOrigin = getFrontendOrigin();
   const isProduction = process.env.NODE_ENV === 'production';
+  const frontendOrigin = getFrontendOrigin() || (!isProduction ? 'http://localhost:5173' : null);
   app.use(cors({
     origin(origin, callback) {
-      if (!origin || origin === frontendOrigin || isDevelopmentOrigin(origin, isProduction)) return callback(null, true);
-      return callback(null, false);
+      return callback(null, !origin || origin === frontendOrigin);
     },
   }));
   app.use(express.json({ limit: '10kb' }));

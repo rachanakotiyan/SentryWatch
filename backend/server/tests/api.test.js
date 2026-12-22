@@ -90,15 +90,40 @@ describe('auth', () => {
 });
 
 describe('deployment routing', () => {
-  test('CORS allows the configured frontend and localhost in development only', async () => {
+  test('CORS only allows the configured frontend origin', async () => {
     const configured = await call('GET', '/api/health', { origin: 'https://frontend.example.test' });
     assert.equal(configured.headers.get('access-control-allow-origin'), 'https://frontend.example.test');
 
     const local = await call('GET', '/api/health', { origin: 'http://localhost:5173' });
-    assert.equal(local.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(local.headers.get('access-control-allow-origin'), null);
 
     const unlisted = await call('GET', '/api/health', { origin: 'https://unlisted.example.test' });
     assert.equal(unlisted.headers.get('access-control-allow-origin'), null);
+  });
+
+  test('CORS defaults to localhost:5173 in development when FRONTEND_ORIGIN is unset', async () => {
+    const oldBase = base;
+    const oldFrontendOrigin = process.env.FRONTEND_ORIGIN;
+    const oldNodeEnv = process.env.NODE_ENV;
+    delete process.env.FRONTEND_ORIGIN;
+    process.env.NODE_ENV = 'development';
+    const devApp = createApp({ store: mockStore, scanners, authLimit: 1000, scanLimit: 1000 });
+    let devServer;
+    try {
+      await new Promise((resolve) => { devServer = devApp.listen(0, '127.0.0.1', resolve); });
+      base = `http://127.0.0.1:${devServer.address().port}`;
+      const local = await call('GET', '/api/health', { origin: 'http://localhost:5173' });
+      assert.equal(local.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      const otherLocal = await call('GET', '/api/health', { origin: 'http://localhost:5174' });
+      assert.equal(otherLocal.headers.get('access-control-allow-origin'), null);
+    } finally {
+      base = oldBase;
+      if (oldFrontendOrigin === undefined) delete process.env.FRONTEND_ORIGIN;
+      else process.env.FRONTEND_ORIGIN = oldFrontendOrigin;
+      if (oldNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = oldNodeEnv;
+      if (devServer) await new Promise((resolve) => devServer.close(resolve));
+    }
   });
 
   test('legacy unauthenticated scan endpoints are no longer mounted', async () => {
